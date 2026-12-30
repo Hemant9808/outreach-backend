@@ -1,11 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bullmq';
 import { SendMode } from '@prisma/client';
-import { Queue } from 'bullmq';
 import { CloudinaryService, FileInput } from '../cloudinary/cloudinary.service';
 import { nextTenAm } from '../common/utils/datetime';
 import { LeadInput, LeadsService } from '../leads/leads.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { ExtractService } from '../queues/extract.service';
+import { serializeErrorForLog } from '../utils/httpError';
+import { LogCategory, logger } from '../utils/logger';
 
 const ALLOWED_TYPES = new Set([
   'image/jpeg',
@@ -28,7 +29,7 @@ export class CampaignsService {
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
     private readonly leads: LeadsService,
-    @InjectQueue('extract') private readonly extractQueue: Queue,
+    private readonly extract: ExtractService,
   ) {}
 
   async create(userId: number, files: FileInput[], body: SendSettings) {
@@ -62,10 +63,11 @@ export class CampaignsService {
       });
     }
 
-    await this.extractQueue.add(
-      'extract',
-      { campaignId: campaign.id },
-      { attempts: 2, backoff: { type: 'exponential', delay: 5000 } },
+    void this.extract.processCampaign(campaign.id).catch((err) =>
+      logger.error(
+        { category: LogCategory.CAMPAIGN, data: serializeErrorForLog(err) },
+        `Extraction failed for campaign ${campaign.id}`,
+      ),
     );
 
     return this.findOne(userId, campaign.id);

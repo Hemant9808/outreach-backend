@@ -1,19 +1,14 @@
-import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ContactsModule } from '../contacts/contacts.module';
 import { GeminiModule } from '../gemini/gemini.module';
 import { MailModule } from '../mail/mail.module';
-import { ExtractProcessor } from './extract.processor';
+import { ExtractService } from './extract.service';
 import { SchedulerService } from './scheduler.service';
-import { SendProcessor } from './send.processor';
+import { SendService } from './send.service';
 
 @Module({
-  imports: [
-    BullModule.registerQueue({ name: 'extract' }, { name: 'send' }),
-    ContactsModule,
-    GeminiModule,
-    MailModule,
-  ],
-  providers: [ExtractProcessor, SendProcessor, SchedulerService],
+  imports: [ContactsModule, GeminiModule, MailModule],
+  providers: [ExtractService, SendService, SchedulerService],
+  exports: [ExtractService, SendService],
 })
 export class QueuesModule {}

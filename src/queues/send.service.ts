@@ -1,5 +1,4 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job } from 'bullmq';
+import { Injectable } from '@nestjs/common';
 import { nextRecurrenceAt } from '../common/utils/datetime';
 import { ContactsService } from '../contacts/contacts.service';
 import { MailService } from '../mail/mail.service';
@@ -8,32 +7,37 @@ import { serializeErrorForLog } from '../utils/httpError';
 import { LogCategory, logger } from '../utils/logger';
 import { runWithRequestContext } from '../utils/requestContext';
 
-@Processor('send')
-export class SendProcessor extends WorkerHost {
+@Injectable()
+export class SendService {
+  private readonly inFlight = new Set<number>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
     private readonly contacts: ContactsService,
-  ) {
-    super();
+  ) {}
+
+  async processSend(scheduleId: number, force = false) {
+    if (this.inFlight.has(scheduleId)) return;
+    this.inFlight.add(scheduleId);
+    try {
+      return await runWithRequestContext(
+        {
+          callId: `send-${scheduleId}`,
+          inboundMethod: 'JOB',
+          inboundPath: 'queue:send',
+          inboundRequestLogRef: `send-${scheduleId}-${Date.now()}`,
+        },
+        () => this.processJob(scheduleId, force),
+      );
+    } finally {
+      this.inFlight.delete(scheduleId);
+    }
   }
 
-  async process(job: Job<{ scheduleId: number; force?: boolean }>) {
-    return runWithRequestContext(
-      {
-        callId: `send-${job.data.scheduleId}`,
-        inboundMethod: 'JOB',
-        inboundPath: 'queue:send',
-        inboundRequestLogRef: String(job.id || job.data.scheduleId),
-      },
-      () => this.processJob(job),
-    );
-  }
-
-  private async processJob(job: Job<{ scheduleId: number; force?: boolean }>) {
+  private async processJob(scheduleId: number, force: boolean) {
     const schedule = await this.prisma.schedule.findUnique({
-      where: { id: job.data.scheduleId },
+      where: { id: scheduleId },
       include: {
         lead: {
           include: {
@@ -44,7 +48,7 @@ export class SendProcessor extends WorkerHost {
     });
 
     if (!schedule) return;
-    if (!schedule.active && !job.data.force) return;
+    if (!schedule.active && !force) return;
 
     const lead = schedule.lead;
     const blocked = await this.contacts.isBlocked(lead.contactId);
@@ -77,7 +81,7 @@ export class SendProcessor extends WorkerHost {
       const sendCount = schedule.sendCount + 1;
       const isRecurring = Boolean(schedule.intervalDays);
       const done = !isRecurring || sendCount >= schedule.maxSends;
-      const stayPaused = !schedule.active && Boolean(job.data.force);
+      const stayPaused = !schedule.active && force;
 
       await this.prisma.schedule.update({
         where: { id: schedule.id },

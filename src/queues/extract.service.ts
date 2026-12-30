@@ -1,5 +1,4 @@
-import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job, Queue } from 'bullmq';
+import { Injectable } from '@nestjs/common';
 import { firstRunAt } from '../common/utils/datetime';
 import { normalizeEmail } from '../common/utils/email';
 import { ContactsService } from '../contacts/contacts.service';
@@ -8,34 +7,32 @@ import { PrismaService } from '../prisma/prisma.service';
 import { serializeErrorForLog } from '../utils/httpError';
 import { LogCategory, logger } from '../utils/logger';
 import { runWithRequestContext } from '../utils/requestContext';
+import { SendService } from './send.service';
 
-@Processor('extract')
-export class ExtractProcessor extends WorkerHost {
-
+@Injectable()
+export class ExtractService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly gemini: GeminiService,
     private readonly contacts: ContactsService,
-    @InjectQueue('send') private readonly sendQueue: Queue,
-  ) {
-    super();
-  }
+    private readonly sends: SendService,
+  ) {}
 
-  async process(job: Job<{ campaignId: number }>) {
+  async processCampaign(campaignId: number) {
     return runWithRequestContext(
       {
-        callId: `extract-${job.data.campaignId}`,
+        callId: `extract-${campaignId}`,
         inboundMethod: 'JOB',
         inboundPath: 'queue:extract',
-        inboundRequestLogRef: String(job.id || job.data.campaignId),
+        inboundRequestLogRef: `extract-${campaignId}-${Date.now()}`,
       },
-      () => this.processJob(job),
+      () => this.processJob(campaignId),
     );
   }
 
-  private async processJob(job: Job<{ campaignId: number }>) {
+  private async processJob(campaignId: number) {
     const campaign = await this.prisma.campaign.findUnique({
-      where: { id: job.data.campaignId },
+      where: { id: campaignId },
       include: { uploads: true, user: true },
     });
     if (!campaign) return;
@@ -135,21 +132,7 @@ export class ExtractProcessor extends WorkerHost {
           });
 
           if (firstRun.getTime() <= Date.now()) {
-            await this.sendQueue.add(
-              'send',
-              { scheduleId: schedule.id },
-              {
-                jobId: `send-${schedule.id}-0`,
-                attempts: 3,
-                backoff: { type: 'exponential', delay: 15000 },
-              },
-            );
-            const lock = new Date(firstRun.getTime());
-            lock.setMinutes(lock.getMinutes() + 50);
-            await this.prisma.schedule.update({
-              where: { id: schedule.id },
-              data: { nextRunAt: lock },
-            });
+            await this.sends.processSend(schedule.id);
           }
         }
       }

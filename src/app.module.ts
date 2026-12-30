@@ -1,6 +1,5 @@
-import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { CampaignsModule } from './campaigns/campaigns.module';
 import { CloudinaryModule } from './cloudinary/cloudinary.module';
@@ -18,15 +17,6 @@ import { UserModule } from './user/user.module';
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     ScheduleModule.forRoot(),
-    BullModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        connection: {
-          host: config.get<string>('REDIS_HOST') || '127.0.0.1',
-          port: Number(config.get('REDIS_PORT') || 6379),
-        },
-      }),
-    }),
     PrismaModule,
     UserModule,
     CloudinaryModule,

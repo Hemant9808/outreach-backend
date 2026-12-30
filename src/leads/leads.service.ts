@@ -1,11 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bullmq';
 import { LeadStatus, Prisma } from '@prisma/client';
-import { Queue } from 'bullmq';
 import { firstRunAt, nextTenAm } from '../common/utils/datetime';
 import { normalizeEmail } from '../common/utils/email';
 import { ContactInput, ContactsService } from '../contacts/contacts.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { SendService } from '../queues/send.service';
 
 export type LeadQuery = {
   kind?: string;
@@ -46,7 +45,7 @@ export class LeadsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly contacts: ContactsService,
-    @InjectQueue('send') private readonly sendQueue: Queue,
+    private readonly sends: SendService,
   ) {}
 
   async findAll(userId: number, query: LeadQuery) {
@@ -437,21 +436,7 @@ export class LeadsService {
   }
 
   private async enqueueSend(scheduleId: number, force = false) {
-    const lock = new Date();
-    lock.setMinutes(lock.getMinutes() + 50);
-    await this.prisma.schedule.update({
-      where: { id: scheduleId },
-      data: { nextRunAt: lock },
-    });
-    await this.sendQueue.add(
-      'send',
-      { scheduleId, force },
-      {
-        jobId: `send-${scheduleId}-${Date.now()}`,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 15000 },
-      },
-    );
+    await this.sends.processSend(scheduleId, force);
   }
 
   private serialize(lead: {

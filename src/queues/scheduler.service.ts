@@ -1,20 +1,18 @@
-import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { Queue } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
 import { LogCategory, logger } from '../utils/logger';
+import { SendService } from './send.service';
 
 @Injectable()
 export class SchedulerService {
-
   constructor(
     private readonly prisma: PrismaService,
-    @InjectQueue('send') private readonly sendQueue: Queue,
+    private readonly sends: SendService,
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
-  async enqueueDue() {
+  async sendDue() {
     const due = await this.prisma.schedule.findMany({
       where: {
         active: true,
@@ -32,19 +30,15 @@ export class SchedulerService {
         data: { nextRunAt: farFuture },
       });
 
-      await this.sendQueue.add(
-        'send',
-        { scheduleId: schedule.id },
-        {
-          jobId: `send-${schedule.id}-${schedule.sendCount}`,
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 15000 },
-        },
-      );
-      logger.info(
-        { category: LogCategory.LEAD, data: { scheduleId: schedule.id } },
-        `Queued send for schedule ${schedule.id}`,
-      );
+      try {
+        await this.sends.processSend(schedule.id);
+        logger.info(
+          { category: LogCategory.LEAD, data: { scheduleId: schedule.id } },
+          `Sent schedule ${schedule.id}`,
+        );
+      } catch {
+        // Failure is already logged and stored on the lead.
+      }
     }
   }
 }
