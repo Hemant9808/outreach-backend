@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { encrypt } from '../common/utils/crypto';
+import { readSmtpPassword } from '../common/utils/crypto';
 import { MailService, SmtpConfig } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { logApiCall } from '../utils/apiLogger';
@@ -26,14 +26,16 @@ export class SettingsService {
 
   async getEmail(userId: number) {
     const s = await this.prisma.emailSettings.findUnique({ where: { userId } });
-    if (!s) return { configured: false, hasPassword: false };
+    if (!s) return { configured: false, hasPassword: false, password: '' };
+    const password = readSmtpPassword(s.passwordEnc);
     return {
       configured: true,
       host: s.host,
       port: s.port,
       secure: s.secure,
       username: s.username,
-      hasPassword: Boolean(s.passwordEnc),
+      password,
+      hasPassword: Boolean(password),
       fromName: s.fromName,
       fromEmail: s.fromEmail,
       replyTo: s.replyTo,
@@ -44,7 +46,7 @@ export class SettingsService {
 
   async saveEmail(userId: number, input: EmailSettingsInput) {
     const existing = await this.prisma.emailSettings.findUnique({ where: { userId } });
-    const cfg = this.normalize(input, existing?.passwordEnc ? 'keep' : null);
+    const cfg = this.normalize(input, existing && readSmtpPassword(existing.passwordEnc) ? 'keep' : null);
 
     const data = {
       host: cfg.host,
@@ -55,14 +57,14 @@ export class SettingsService {
       fromEmail: cfg.fromEmail,
       replyTo: cfg.replyTo,
       verifiedAt: null,
-      ...(cfg.password !== 'keep' ? { passwordEnc: encrypt(cfg.password) } : {}),
+      ...(cfg.password !== 'keep' ? { passwordEnc: cfg.password } : {}),
     };
 
     if (existing) {
       await this.prisma.emailSettings.update({ where: { userId }, data });
     } else {
       await this.prisma.emailSettings.create({
-        data: { ...data, userId, passwordEnc: encrypt(cfg.password) },
+        data: { ...data, userId, passwordEnc: cfg.password },
       });
     }
     return this.getEmail(userId);
@@ -74,7 +76,7 @@ export class SettingsService {
     let cfg: SmtpConfig | null;
 
     if (hasInput) {
-      const normalized = this.normalize(input, existing?.passwordEnc ? 'keep' : null);
+      const normalized = this.normalize(input, existing && readSmtpPassword(existing.passwordEnc) ? 'keep' : null);
       if (normalized.password === 'keep') {
         const saved = await this.mail.configFor(userId);
         normalized.password = saved?.password || '';
@@ -142,7 +144,7 @@ export class SettingsService {
 
   async deleteEmail(userId: number) {
     await this.prisma.emailSettings.deleteMany({ where: { userId } });
-    return { configured: false, hasPassword: false };
+    return { configured: false, hasPassword: false, password: '' };
   }
 
   private normalize(input: EmailSettingsInput, fallbackPassword: 'keep' | null) {

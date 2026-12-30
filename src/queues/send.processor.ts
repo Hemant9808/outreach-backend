@@ -103,9 +103,18 @@ export class SendProcessor extends WorkerHost {
         );
       }
     } catch (error) {
+      const sendError = serializeErrorForLog(error);
       logger.error(
-        { category: LogCategory.LEAD, data: serializeErrorForLog(error) },
-        'Mail send failed',
+        {
+          category: LogCategory.LEAD,
+          data: {
+            leadId: lead.id,
+            hrEmail: lead.hrEmail,
+            ...sendError,
+          },
+          err: sendError,
+        },
+        `Mail send failed: ${sendError.message || 'unknown error'}`,
       );
       await this.prisma.sendLog.create({
         data: {

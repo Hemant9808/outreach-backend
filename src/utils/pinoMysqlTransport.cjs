@@ -33,6 +33,41 @@ function toPositiveInt(value, fallback) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
 }
 
+function mysqlPoolConfig(databaseUrl) {
+  const parsed = new URL(databaseUrl);
+  const sslAccept = (parsed.searchParams.get("sslaccept") || "").toLowerCase();
+  const sslMode = (parsed.searchParams.get("sslmode") || parsed.searchParams.get("ssl") || "").toLowerCase();
+  const host = parsed.hostname;
+  const needsSsl =
+    Boolean(sslAccept) ||
+    sslMode === "require" ||
+    sslMode === "true" ||
+    sslMode === "1" ||
+    host.includes("tidbcloud.com") ||
+    parsed.port === "4000";
+
+  const config = {
+    host,
+    port: parsed.port ? Number(parsed.port) : 3306,
+    user: decodeURIComponent(parsed.username),
+    password: decodeURIComponent(parsed.password),
+    database: decodeURIComponent(parsed.pathname.replace(/^\//, "")),
+    timezone: "Z",
+    waitForConnections: true,
+    connectionLimit: 4,
+    queueLimit: 0,
+  };
+
+  if (needsSsl) {
+    config.ssl = {
+      minVersion: "TLSv1.2",
+      rejectUnauthorized: sslAccept !== "accept_invalid_certs",
+    };
+  }
+
+  return config;
+}
+
 function toJsonString(value) {
   if (value === undefined || value === null) return null;
   try {
@@ -158,15 +193,7 @@ module.exports = function pinoMysqlTransport(opts = {}) {
   const maxQueueSize = toPositiveInt(opts.maxQueueSize ?? process.env.LOG_MAX_QUEUE_SIZE, 50_000);
   const metricsIntervalMs = toPositiveInt(opts.metricsIntervalMs ?? process.env.LOG_METRICS_INTERVAL_MS, 60_000);
 
-  const pool = databaseUrl
-    ? mysql.createPool({
-        uri: databaseUrl,
-        timezone: "Z",
-        waitForConnections: true,
-        connectionLimit: 4,
-        queueLimit: 0,
-      })
-    : null;
+  const pool = databaseUrl ? mysql.createPool(mysqlPoolConfig(databaseUrl)) : null;
 
   let queue = [];
   let flushing = false;
@@ -191,6 +218,7 @@ module.exports = function pinoMysqlTransport(opts = {}) {
           insertedCount += batch.length;
         } catch (err) {
           failedCount += batch.length;
+          queue.unshift(...batch);
           process.stderr.write(`[pinoMysqlTransport] bulk insert failed: ${err?.message || err}\n`);
           break;
         }

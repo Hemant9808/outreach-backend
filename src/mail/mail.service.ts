@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
-import { decrypt } from '../common/utils/crypto';
+import { readSmtpPassword } from '../common/utils/crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { logApiCall } from '../utils/apiLogger';
 
@@ -31,7 +31,7 @@ export class MailService {
         port: saved.port,
         secure: saved.secure,
         username: saved.username,
-        password: decrypt(saved.passwordEnc),
+        password: readSmtpPassword(saved.passwordEnc),
         fromName: saved.fromName,
         fromEmail: saved.fromEmail,
         replyTo: saved.replyTo,

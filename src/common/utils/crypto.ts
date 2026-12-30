@@ -18,3 +18,24 @@ export function decrypt(payload: string): string {
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
 }
+
+function isEncryptedPayload(payload: string): boolean {
+  const parts = payload.split('.');
+  if (parts.length !== 3 || parts.some((part) => !part)) return false;
+  try {
+    const [iv, tag, data] = parts.map((part) => Buffer.from(part, 'base64'));
+    return iv.length === 12 && tag.length === 16 && data.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function readSmtpPassword(stored: string): string {
+  if (!stored) return '';
+  if (!isEncryptedPayload(stored)) return stored;
+  try {
+    return decrypt(stored);
+  } catch {
+    return '';
+  }
+}
