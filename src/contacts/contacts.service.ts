@@ -1,13 +1,14 @@
 import {
   BadRequestException,
   Injectable,
-  Logger,
   NotFoundException,
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { ContactStatus, Prisma, RecruiterType } from '@prisma/client';
 import { normalizeEmail } from '../common/utils/email';
 import { PrismaService } from '../prisma/prisma.service';
+import { serializeErrorForLog } from '../utils/httpError';
+import { LogCategory, logger } from '../utils/logger';
 import { cleanCompanyName, companyDomainFromEmail, companyKey, domainFromUrl } from './company-name';
 
 export const CONTACT_STATUSES = Object.values(ContactStatus);
@@ -106,12 +107,12 @@ function text(value?: string | null) {
 
 @Injectable()
 export class ContactsService implements OnApplicationBootstrap {
-  private readonly logger = new Logger(ContactsService.name);
-
   constructor(private readonly prisma: PrismaService) {}
 
   onApplicationBootstrap() {
-    void this.syncAllFromLeads().catch((err) => this.logger.warn(`Contact backfill failed: ${err}`));
+    void this.syncAllFromLeads().catch((err) =>
+      logger.warn({ category: LogCategory.CONTACT, data: serializeErrorForLog(err) }, 'Contact backfill failed'),
+    );
   }
 
   async upsert(userId: number, input: ContactInput, options: { replaceLists?: boolean } = {}) {
@@ -510,7 +511,12 @@ export class ContactsService implements OnApplicationBootstrap {
           },
         });
       }
-      if (leads.length) this.logger.log(`Linked ${leads.length} existing leads to contacts`);
+      if (leads.length) {
+        logger.info(
+          { category: LogCategory.CONTACT, data: { count: leads.length } },
+          `Linked ${leads.length} existing leads to contacts`,
+        );
+      }
     }
   }
 }

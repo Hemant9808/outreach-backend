@@ -1,12 +1,12 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Queue } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
+import { LogCategory, logger } from '../utils/logger';
 
 @Injectable()
 export class SchedulerService {
-  private readonly logger = new Logger(SchedulerService.name);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -41,7 +41,10 @@ export class SchedulerService {
           backoff: { type: 'exponential', delay: 15000 },
         },
       );
-      this.logger.log(`Queued send for schedule ${schedule.id}`);
+      logger.info(
+        { category: LogCategory.LEAD, data: { scheduleId: schedule.id } },
+        `Queued send for schedule ${schedule.id}`,
+      );
     }
   }
 }

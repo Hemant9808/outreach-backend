@@ -236,3 +236,36 @@ model SendLog {
 
   @@index([leadId])
 }
+
+model AppLog {
+  id                   Int      @default(autoincrement())
+  time                 DateTime @db.DateTime(3)
+  level                Int
+  levelLabelName       String?  @db.VarChar(16)
+  category             String   @db.VarChar(64)
+  msg                  String   @db.Text
+  callId               String?  @db.VarChar(128)
+  inboundMethod        String?  @db.VarChar(16)
+  inboundPath          String?  @db.VarChar(512)
+  inboundRequestLogRef String?  @db.VarChar(64)
+  apiUserId            String?  @db.VarChar(64)
+  apiUserKind          String?  @db.VarChar(32)
+  operation            String?  @db.VarChar(128)
+  durationMs           Int?
+  responseTime         Float?
+  req                  Json?
+  res                  Json?
+  outboundRequest      Json?
+  outboundResponse     Json?
+  data                 Json?
+  err                  Json?
+  extras               Json?
+
+  @@id([id, time])
+  @@index([time, id])
+  @@index([category, time, id])
+  @@index([callId, time])
+  @@index([inboundRequestLogRef, category, time])
+  @@index([apiUserId, time])
+  @@map("app_logs")
+}

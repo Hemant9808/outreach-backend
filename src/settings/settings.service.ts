@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { encrypt } from '../common/utils/crypto';
 import { MailService, SmtpConfig } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { logApiCall } from '../utils/apiLogger';
 
 export type EmailSettingsInput = {
   host?: string;
@@ -85,13 +86,30 @@ export class SettingsService {
     if (!cfg) throw new BadRequestException('Enter SMTP details first');
 
     const transport = this.mail.transport(cfg);
+    const connectPayload = { host: cfg.host, port: cfg.port, username: cfg.username };
+    const connectStarted = Date.now();
     try {
       await transport.verify();
+      logApiCall({
+        provider: 'MAIL',
+        operation: 'smtpVerify',
+        requestPayload: connectPayload,
+        durationMs: Date.now() - connectStarted,
+      });
     } catch (err) {
+      logApiCall({
+        provider: 'MAIL',
+        operation: 'smtpVerify',
+        requestPayload: connectPayload,
+        error: err,
+        durationMs: Date.now() - connectStarted,
+      });
       return { ok: false, stage: 'connect', error: this.explain(err) };
     }
 
     const to = input.sendTo?.trim() || cfg.fromEmail || cfg.username;
+    const sendPayload = { to, subject: 'Outreach Desk — SMTP test' };
+    const sendStarted = Date.now();
     try {
       await transport.sendMail({
         from: this.mail.fromAddress(cfg),
@@ -99,7 +117,20 @@ export class SettingsService {
         subject: 'Outreach Desk — SMTP test',
         text: 'Your email settings work. Outreach Desk can now send cold emails from this account.',
       });
+      logApiCall({
+        provider: 'MAIL',
+        operation: 'smtpTestSend',
+        requestPayload: sendPayload,
+        durationMs: Date.now() - sendStarted,
+      });
     } catch (err) {
+      logApiCall({
+        provider: 'MAIL',
+        operation: 'smtpTestSend',
+        requestPayload: sendPayload,
+        error: err,
+        durationMs: Date.now() - sendStarted,
+      });
       return { ok: false, stage: 'send', error: this.explain(err) };
     }
 

@@ -1,14 +1,15 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { nextRecurrenceAt } from '../common/utils/datetime';
 import { ContactsService } from '../contacts/contacts.service';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { serializeErrorForLog } from '../utils/httpError';
+import { LogCategory, logger } from '../utils/logger';
+import { runWithRequestContext } from '../utils/requestContext';
 
 @Processor('send')
 export class SendProcessor extends WorkerHost {
-  private readonly logger = new Logger(SendProcessor.name);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -19,6 +20,18 @@ export class SendProcessor extends WorkerHost {
   }
 
   async process(job: Job<{ scheduleId: number; force?: boolean }>) {
+    return runWithRequestContext(
+      {
+        callId: `send-${job.data.scheduleId}`,
+        inboundMethod: 'JOB',
+        inboundPath: 'queue:send',
+        inboundRequestLogRef: String(job.id || job.data.scheduleId),
+      },
+      () => this.processJob(job),
+    );
+  }
+
+  private async processJob(job: Job<{ scheduleId: number; force?: boolean }>) {
     const schedule = await this.prisma.schedule.findUnique({
       where: { id: job.data.scheduleId },
       include: {
@@ -82,10 +95,18 @@ export class SendProcessor extends WorkerHost {
         data: { status: done ? 'COMPLETED' : 'SENT' },
       });
       if (lead.contactId) {
-        await this.contacts.markContacted(lead.contactId).catch((err) => this.logger.warn(err));
+        await this.contacts.markContacted(lead.contactId).catch((err) =>
+          logger.warn(
+            { category: LogCategory.CONTACT, data: serializeErrorForLog(err) },
+            'Could not mark contact as contacted',
+          ),
+        );
       }
     } catch (error) {
-      this.logger.error(error);
+      logger.error(
+        { category: LogCategory.LEAD, data: serializeErrorForLog(error) },
+        'Mail send failed',
+      );
       await this.prisma.sendLog.create({
         data: {
           leadId: lead.id,

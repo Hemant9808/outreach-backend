@@ -1,14 +1,15 @@
-import { All, Controller, Logger, Param, Req, Res } from '@nestjs/common';
+import { All, Controller, Param, Req, Res } from '@nestjs/common';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { timingSafeEqual } from 'crypto';
 import { Request, Response } from 'express';
 import { LocalUserService } from '../user/local-user.service';
 import { McpSettingsService } from './mcp-settings.service';
+import { serializeErrorForLog } from '../utils/httpError';
+import { LogCategory, logger } from '../utils/logger';
 import { McpService } from './mcp.service';
 
 @Controller('mcp')
 export class McpController {
-  private readonly logger = new Logger(McpController.name);
 
   constructor(
     private readonly mcp: McpService,
@@ -41,7 +42,9 @@ export class McpController {
       res.status(405).set('Allow', 'POST').json({ error: 'Method not allowed' });
       return;
     }
-    void this.settings.touch(userId).catch((err) => this.logger.warn(err));
+    void this.settings.touch(userId).catch((err) =>
+      logger.warn({ category: LogCategory.MCP, data: serializeErrorForLog(err) }, 'Could not update MCP last-used time'),
+    );
 
     const server = this.mcp.createServer();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -54,7 +57,7 @@ export class McpController {
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (error) {
-      this.logger.error(error);
+      logger.error({ category: LogCategory.MCP, data: serializeErrorForLog(error) }, 'MCP request failed');
       if (!res.headersSent) res.status(500).json({ error: 'MCP request failed' });
     }
   }

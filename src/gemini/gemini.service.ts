@@ -1,6 +1,7 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { logApiCall } from '../utils/apiLogger';
 
 export type CandidateProfile = {
   name: string;
@@ -63,19 +64,42 @@ export class GeminiService {
     });
 
     const prompt = this.buildPrompt(profile, fileName);
-    console.log("prompt",prompt);
-    const result = await model.generateContent([
-      { text: prompt },
-      {
-        inlineData: {
-          mimeType: mimeType || 'image/jpeg',
-          data: buffer.toString('base64'),
+    const requestPayload = {
+      model: this.modelName,
+      fileName,
+      mimeType: mimeType || 'image/jpeg',
+      bytes: buffer.length,
+    };
+    const startedAt = Date.now();
+    try {
+      const result = await model.generateContent([
+        { text: prompt },
+        {
+          inlineData: {
+            mimeType: mimeType || 'image/jpeg',
+            data: buffer.toString('base64'),
+          },
         },
-      },
-    ]);
-    const text = result.response.text();
-    console.log("text",text);
-    return this.parseLeads(text);
+      ]);
+      const text = result.response.text();
+      const leads = this.parseLeads(text);
+      logApiCall({
+        provider: 'GEMINI',
+        operation: 'extractFromFile',
+        requestPayload,
+        durationMs: Date.now() - startedAt,
+      });
+      return leads;
+    } catch (error) {
+      logApiCall({
+        provider: 'GEMINI',
+        operation: 'extractFromFile',
+        requestPayload,
+        error,
+        durationMs: Date.now() - startedAt,
+      });
+      throw error;
+    }
   }
 
   async parseResume(buffer: Buffer, mimeType: string): Promise<ParsedResume> {
@@ -96,11 +120,35 @@ Rules:
 Return ONLY JSON:
 {"name": string|null, "email": string|null, "phone": string|null, "title": string|null, "skills": string|null, "about": string|null, "linkedin": string|null}`;
 
-    const result = await model.generateContent([
-      { text: prompt },
-      { inlineData: { mimeType: mimeType || 'application/pdf', data: buffer.toString('base64') } },
-    ]);
-    return this.parseResumeJson(result.response.text());
+    const requestPayload = {
+      model: this.modelName,
+      mimeType: mimeType || 'application/pdf',
+      bytes: buffer.length,
+    };
+    const startedAt = Date.now();
+    try {
+      const result = await model.generateContent([
+        { text: prompt },
+        { inlineData: { mimeType: mimeType || 'application/pdf', data: buffer.toString('base64') } },
+      ]);
+      const parsed = this.parseResumeJson(result.response.text());
+      logApiCall({
+        provider: 'GEMINI',
+        operation: 'parseResume',
+        requestPayload,
+        durationMs: Date.now() - startedAt,
+      });
+      return parsed;
+    } catch (error) {
+      logApiCall({
+        provider: 'GEMINI',
+        operation: 'parseResume',
+        requestPayload,
+        error,
+        durationMs: Date.now() - startedAt,
+      });
+      throw error;
+    }
   }
 
   private parseResumeJson(raw: string): ParsedResume {

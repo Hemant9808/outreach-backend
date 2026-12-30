@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary, UploadApiResponse } from 'cloudinary';
+import { logApiCall } from '../utils/apiLogger';
 
 export type FileInput = Pick<Express.Multer.File, 'buffer' | 'mimetype' | 'originalname'>;
 
@@ -18,6 +19,14 @@ export class CloudinaryService {
     const isPdf =
       file.mimetype === 'application/pdf' ||
       file.originalname.toLowerCase().endsWith('.pdf');
+    const requestPayload = {
+      folder,
+      mimeType: file.mimetype,
+      originalName: file.originalname,
+      bytes: file.buffer.length,
+      resourceType: isPdf ? 'raw' : 'image',
+    };
+    const startedAt = Date.now();
 
     return new Promise((resolve, reject) => {
       const stream = cloudinary.uploader.upload_stream(
@@ -29,9 +38,23 @@ export class CloudinaryService {
         },
         (error, result) => {
           if (error || !result) {
-            reject(error || new Error('Cloudinary upload failed'));
+            const failure = error || new Error('Cloudinary upload failed');
+            logApiCall({
+              provider: 'CLOUDINARY',
+              operation: 'uploadBuffer',
+              requestPayload,
+              error: failure,
+              durationMs: Date.now() - startedAt,
+            });
+            reject(failure);
             return;
           }
+          logApiCall({
+            provider: 'CLOUDINARY',
+            operation: 'uploadBuffer',
+            requestPayload,
+            durationMs: Date.now() - startedAt,
+          });
           resolve(result);
         },
       );

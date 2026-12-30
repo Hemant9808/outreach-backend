@@ -1,15 +1,16 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
 import { firstRunAt } from '../common/utils/datetime';
 import { normalizeEmail } from '../common/utils/email';
 import { ContactsService } from '../contacts/contacts.service';
 import { GeminiService } from '../gemini/gemini.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { serializeErrorForLog } from '../utils/httpError';
+import { LogCategory, logger } from '../utils/logger';
+import { runWithRequestContext } from '../utils/requestContext';
 
 @Processor('extract')
 export class ExtractProcessor extends WorkerHost {
-  private readonly logger = new Logger(ExtractProcessor.name);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -21,6 +22,18 @@ export class ExtractProcessor extends WorkerHost {
   }
 
   async process(job: Job<{ campaignId: number }>) {
+    return runWithRequestContext(
+      {
+        callId: `extract-${job.data.campaignId}`,
+        inboundMethod: 'JOB',
+        inboundPath: 'queue:extract',
+        inboundRequestLogRef: String(job.id || job.data.campaignId),
+      },
+      () => this.processJob(job),
+    );
+  }
+
+  private async processJob(job: Job<{ campaignId: number }>) {
     const campaign = await this.prisma.campaign.findUnique({
       where: { id: job.data.campaignId },
       include: { uploads: true, user: true },
@@ -81,7 +94,10 @@ export class ExtractProcessor extends WorkerHost {
                   },
                 )
                 .catch((err) => {
-                  this.logger.warn(`Could not save contact ${email}: ${err}`);
+                  logger.warn(
+                    { category: LogCategory.CONTACT, data: { email, ...serializeErrorForLog(err) } },
+                    `Could not save contact ${email}`,
+                  );
                   return null;
                 })
             : null;
@@ -143,7 +159,10 @@ export class ExtractProcessor extends WorkerHost {
         data: { status: 'READY' },
       });
     } catch (error) {
-      this.logger.error(error);
+      logger.error(
+        { category: LogCategory.CAMPAIGN, data: serializeErrorForLog(error) },
+        'Extraction failed',
+      );
       await this.prisma.campaign.update({
         where: { id: campaign.id },
         data: {

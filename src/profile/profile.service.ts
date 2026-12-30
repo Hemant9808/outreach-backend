@@ -1,8 +1,10 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { CloudinaryService, FileInput } from '../cloudinary/cloudinary.service';
 import { GeminiService } from '../gemini/gemini.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { serializeErrorForLog } from '../utils/httpError';
+import { LogCategory, logger } from '../utils/logger';
 
 export type ProfileUpdate = {
   name?: string;
@@ -38,8 +40,6 @@ const RESUME_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'
 
 @Injectable()
 export class ProfileService {
-  private readonly logger = new Logger(ProfileService.name);
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
@@ -99,7 +99,10 @@ export class ProfileService {
     const [uploaded, parsed] = await Promise.all([
       this.cloudinary.uploadBuffer(file, 'mail/resumes'),
       this.gemini.parseResume(file.buffer, file.mimetype).catch((err) => {
-        this.logger.warn(`Resume parsing failed: ${err instanceof Error ? err.message : err}`);
+        logger.warn(
+          { category: LogCategory.USER, data: serializeErrorForLog(err) },
+          'Resume parsing failed',
+        );
         return null;
       }),
     ]);

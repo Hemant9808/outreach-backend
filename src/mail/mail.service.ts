@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import { decrypt } from '../common/utils/crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { logApiCall } from '../utils/apiLogger';
 
 export type SmtpConfig = {
   host: string;
@@ -17,8 +18,6 @@ export type SmtpConfig = {
 
 @Injectable()
 export class MailService {
-  private readonly logger = new Logger(MailService.name);
-
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
@@ -89,16 +88,42 @@ export class MailService {
       });
     }
 
-    const info = await this.transport(cfg).sendMail({
-      from: this.fromAddress(cfg),
-      replyTo: cfg.replyTo || undefined,
+    const requestPayload = {
+      host: cfg.host,
+      port: cfg.port,
       to: opts.to,
       subject: opts.subject,
-      text: opts.text,
-      attachments,
-    });
+      from: this.fromAddress(cfg),
+      replyTo: cfg.replyTo || undefined,
+      attachmentCount: attachments.length,
+    };
 
-    this.logger.log(`Sent mail to ${opts.to} id=${info.messageId}`);
-    return { id: info.messageId };
+    const startedAt = Date.now();
+    try {
+      const info = await this.transport(cfg).sendMail({
+        from: this.fromAddress(cfg),
+        replyTo: cfg.replyTo || undefined,
+        to: opts.to,
+        subject: opts.subject,
+        text: opts.text,
+        attachments,
+      });
+      logApiCall({
+        provider: 'MAIL',
+        operation: 'sendColdEmail',
+        requestPayload,
+        durationMs: Date.now() - startedAt,
+      });
+      return { id: info.messageId };
+    } catch (error) {
+      logApiCall({
+        provider: 'MAIL',
+        operation: 'sendColdEmail',
+        requestPayload,
+        error,
+        durationMs: Date.now() - startedAt,
+      });
+      throw error;
+    }
   }
 }
