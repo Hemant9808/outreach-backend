@@ -118,6 +118,39 @@ const INSERT_SQL = `
   ) VALUES ?
 `;
 
+const CREATE_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS \`app_logs\` (
+  \`id\` INT NOT NULL AUTO_INCREMENT,
+  \`time\` DATETIME(3) NOT NULL,
+  \`level\` INT NOT NULL,
+  \`levelLabelName\` VARCHAR(16) NULL,
+  \`category\` VARCHAR(64) NOT NULL,
+  \`msg\` TEXT NOT NULL,
+  \`callId\` VARCHAR(128) NULL,
+  \`inboundMethod\` VARCHAR(16) NULL,
+  \`inboundPath\` VARCHAR(512) NULL,
+  \`inboundRequestLogRef\` VARCHAR(64) NULL,
+  \`apiUserId\` VARCHAR(64) NULL,
+  \`apiUserKind\` VARCHAR(32) NULL,
+  \`operation\` VARCHAR(128) NULL,
+  \`durationMs\` INT NULL,
+  \`responseTime\` DOUBLE NULL,
+  \`req\` JSON NULL,
+  \`res\` JSON NULL,
+  \`outboundRequest\` JSON NULL,
+  \`outboundResponse\` JSON NULL,
+  \`data\` JSON NULL,
+  \`err\` JSON NULL,
+  \`extras\` JSON NULL,
+  PRIMARY KEY (\`id\`, \`time\`),
+  INDEX \`app_logs_time_id_idx\` (\`time\`, \`id\`),
+  INDEX \`app_logs_category_time_id_idx\` (\`category\`, \`time\`, \`id\`),
+  INDEX \`app_logs_callId_time_idx\` (\`callId\`, \`time\`),
+  INDEX \`app_logs_inboundRequestLogRef_category_time_idx\` (\`inboundRequestLogRef\`, \`category\`, \`time\`),
+  INDEX \`app_logs_apiUserId_time_idx\` (\`apiUserId\`, \`time\`)
+)
+`;
+
 module.exports = function pinoMysqlTransport(opts = {}) {
   const databaseUrl = opts.databaseUrl || process.env.DATABASE_URL;
   const batchSize = toPositiveInt(opts.batchSize ?? process.env.LOG_BATCH_SIZE, 1_000);
@@ -140,11 +173,17 @@ module.exports = function pinoMysqlTransport(opts = {}) {
   let droppedCount = 0;
   let insertedCount = 0;
   let failedCount = 0;
+  const tableReady = pool
+    ? pool.query(CREATE_TABLE_SQL).catch((err) => {
+        process.stderr.write(`[pinoMysqlTransport] failed to ensure app_logs table: ${err?.message || err}\n`);
+      })
+    : Promise.resolve();
 
   async function flush() {
     if (flushing || !pool || queue.length === 0) return;
     flushing = true;
     try {
+      await tableReady;
       while (queue.length > 0) {
         const batch = queue.splice(0, batchSize);
         try {

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "nest build && mkdir -p dist/utils && cp src/utils/pinoMysqlTransport.cjs dist/utils/pinoMysqlTransport.cjs",
+    "build": "prisma generate && nest build && mkdir -p dist/utils && cp src/utils/pinoMysqlTransport.cjs dist/utils/pinoMysqlTransport.cjs",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
